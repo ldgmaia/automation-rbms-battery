@@ -5,7 +5,7 @@ import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import { app, BrowserWindow, ipcMain } from 'electron'
-import { calculateBatteryHealth, parseBatteryReport } from './battery-report'
+import { batteryCountInReport, batteryNamesInReport, calculateBatteryHealth, parseBatteryReport, reportForBattery } from './battery-report'
 import { sendBatteryLabel, testBatteryLabel } from './battery-label'
 import { detectBatteryCount } from './battery-presence'
 import { createLinuxBatteryReport } from './linux-battery'
@@ -13,6 +13,7 @@ import { downloadUpdate, getLatestRelease, launchReplacement } from './update'
 import type {
   OperationResult,
   BatteryPresence,
+  BatteryReport,
   Printer,
   ReportResult,
   UploadResult,
@@ -24,7 +25,7 @@ const execFileAsync = promisify(execFile)
 
 let authToken: string | null = null
 let currentReportPath: string | null = null
-let currentReportHealth: number | null = null
+let currentBatteries: BatteryReport[] = []
 let labelBattery: { serialNumber: string; health: number } | null = null
 let updating = false
 
@@ -41,6 +42,9 @@ function createWindow(): void {
     minWidth: 620,
     minHeight: 620,
     title: 'RBMS Battery Reporter',
+    icon: app.isPackaged
+      ? join(process.resourcesPath, 'icon.png')
+      : join(app.getAppPath(), 'build', 'icon.png'),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -146,19 +150,34 @@ ipcMain.handle('rbms:generate-report', async (): Promise<ReportResult> => {
     if (!authToken) throw new Error('Log in to RBMS before generating a report.')
 
     await removeCurrentReport()
-    currentReportHealth = null
+    currentBatteries = []
     labelBattery = null
+    const detectedCount = await detectBatteryCount()
+    if (detectedCount < 1 || detectedCount > 2) {
+      throw new Error('Detect one or two batteries before generating a report.')
+    }
     reportPath = join(app.getPath('temp'), `rbms-battery-${randomUUID()}.html`)
     const html = await generateReportHtml(reportPath)
-    const health = calculateBatteryHealth(parseBatteryReport(html))
-
-    if (!health) throw new Error('No batteries are currently installed.')
+    const reportCount = batteryCountInReport(html)
+    if (reportCount !== detectedCount || await detectBatteryCount() !== detectedCount) {
+      throw new Error('The detected battery count changed or does not match the report. Try again.')
+    }
+    const names = batteryNamesInReport(html)
+    const batteries: BatteryReport[] = names.map((name, index) => {
+      try {
+        const health = calculateBatteryHealth(parseBatteryReport(html, index))
+        if (!health) throw new Error('Battery health is zero.')
+        return { ok: true, name, health }
+      } catch (error) {
+        return { ok: false, name, error: errorMessage(error) }
+      }
+    })
 
     await writeFile(reportPath, html, 'utf8')
     currentReportPath = reportPath
-    currentReportHealth = health
+    currentBatteries = batteries
     reportPath = null
-    return { ok: true, health }
+    return { ok: true, batteries }
   } catch (error) {
     let message = errorMessage(error)
     if (reportPath) {
@@ -174,19 +193,22 @@ ipcMain.handle('rbms:generate-report', async (): Promise<ReportResult> => {
 
 ipcMain.handle(
   'rbms:upload-report',
-  async (_event, serialInput: string): Promise<UploadResult> => {
+  async (_event, serialInput: string, batteryIndex: number): Promise<UploadResult> => {
     let result: UploadResult
     labelBattery = null
 
     try {
       if (!authToken) throw new Error('Log in to RBMS before uploading a report.')
-      if (!currentReportPath || currentReportHealth === null) {
+      if (!currentReportPath || !Number.isInteger(batteryIndex) || !currentBatteries[batteryIndex]) {
         throw new Error('Generate a battery report before uploading it.')
       }
+      const battery = currentBatteries[batteryIndex]
+      if (!battery.ok) throw new Error(`Battery report is invalid: ${battery.error}`)
 
       const serialNumber = extractSerialNumber(serialInput)
-      const file = await readFile(currentReportPath)
-      labelBattery = { serialNumber, health: currentReportHealth }
+      const html = await readFile(currentReportPath, 'utf8')
+      const file = reportForBattery(html, batteryIndex)
+      labelBattery = { serialNumber, health: battery.health }
       const form = new FormData()
       form.append('file', new Blob([file], { type: 'text/html' }), basename(currentReportPath))
       form.append('serial_number', serialNumber)
@@ -210,15 +232,6 @@ ipcMain.handle(
       }
     } catch (error) {
       result = { ok: false, error: errorMessage(error), canPrint: labelBattery !== null }
-    }
-
-    try {
-      await removeCurrentReport()
-    } catch (error) {
-      const cleanupError = `Temporary report cleanup failed: ${errorMessage(error)}`
-      result = result.ok
-        ? { ok: true, message: `${result.message} ${cleanupError}` }
-        : { ...result, error: `${result.error} ${cleanupError}` }
     }
 
     return result
@@ -356,6 +369,9 @@ function responseError(body: unknown, status: number): string {
 }
 
 function errorMessage(error: unknown): string {
+  if (error instanceof TypeError && error.message === 'fetch failed') {
+    return 'Unable to connect. Check your internet connection and try again.'
+  }
   return error instanceof Error ? error.message : 'An unexpected error occurred.'
 }
 

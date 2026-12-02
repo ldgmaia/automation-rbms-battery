@@ -40,6 +40,13 @@
       "out/**/*",
       "package.json"
     ],
+    "icon": "build/icon.png",
+    "extraResources": [
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
+      }
+    ],
     "win": {
       "artifactName": "RBMS-Battery-Reporter.exe",
       "target": [

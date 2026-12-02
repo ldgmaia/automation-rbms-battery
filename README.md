@@ -5,13 +5,15 @@ Electron desktop app for generating battery reports and uploading them to RBMS.
 ## Use
 
 1. Sign in with your RBMS email and password.
-2. Insert the battery and press Enter (or choose **Generate report**).
-3. Check the displayed battery health. The report is kept locally and is not uploaded yet.
-4. Remove the battery, scan or enter its serial number, and choose **Upload to RBMS**.
+2. Insert one or two batteries and wait for detection, then press Enter (or choose **Generate report**). Detection must succeed and match the report.
+3. Check battery 1's health. The report is kept locally and is not uploaded yet.
+4. Remove battery 1, scan or enter its serial number, and choose **Upload to RBMS**.
 5. After the upload attempt, choose the default or backup printer and print the battery label, or skip printing. If RBMS rejects the report (for example, when health exceeds 100%), the app shows the upload error but still offers to print. Printing still requires retrieving the battery details from RBMS. If printing fails, you can retry or choose the other printer without uploading again.
-6. The app returns to the report-generation step.
+6. If a second battery was detected, repeat the scan, upload, and print steps for battery 2. Results and failures are shown for each battery. A battery with invalid capacity data is skipped without preventing the other from being processed.
+7. The app returns to the report-generation step.
 
 The authentication token is held in memory only. Closing the app ends the session.
+If the app cannot connect, check the internet connection and retry; the service may also be unavailable.
 Printing sends ZPL over HTTP to the selected printer (`192.168.50.140` by default, or `192.168.51.111` for the backup). The app must be able to reach the printer on the network. A successful response means the printer accepted the request; it does not verify that a label physically printed.
 
 Use **Settings > Printer test** to send a sample label to either printer without logging in or uploading a report. It uses the same label template and printer request as a battery label. If the request fails or times out, check the printer before retrying: the label may still have printed. The selected printer is shared with the upload workflow for the current app session.
@@ -19,11 +21,13 @@ Use **Settings > Printer test** to send a sample label to either printer without
 ## Battery data by platform
 
 - **Windows:** generates the report with `powercfg /batteryreport`.
-- **Ubuntu/Linux:** reads capacity data from `/sys/class/power_supply` and creates a small HTML report with the capacity fields expected by the RBMS upload endpoint. If usable data is unavailable, the app shows an error and does not upload.
+- **Ubuntu/Linux:** reads capacity data from `/sys/class/power_supply` and creates a small HTML report with the capacity fields expected by the RBMS upload endpoint. Batteries are numbered in sorted device-name order, and the device name is shown beside each battery. If usable data for a battery is unavailable, the app shows an error and does not upload that battery.
 
 Battery health is rounded from full-charge capacity divided by design capacity, matching the calculation performed by RBMS.
 
-The first step refreshes the operating system's detected battery count approximately every three seconds. On Windows this uses `Win32_Battery`; on Linux it reads the `type` and `present` values under `/sys/class/power_supply`. Detection may include internal batteries and does not identify the battery being tested or guarantee which battery the report describes. If detection is unavailable, the app shows the error but still allows report generation.
+The first step refreshes the operating system's detected battery count approximately every three seconds. On Windows this uses `Win32_Battery`; on Linux it reads the `type` and `present` values under `/sys/class/power_supply`. This workflow assumes the detected batteries are removable. It blocks generation if detection fails, reports zero or more than two batteries, or does not match the generated report. After generation, the batteries may be removed for serial scanning.
+
+RBMS accepts one serial number and reads the first battery column per upload. The app uploads a separate copy of the complete report for each battery, placing that battery's column first. Temporary reports are removed when the next report is generated or the app closes.
 
 ## Development
 
@@ -47,6 +51,7 @@ pnpm build:linux
 ```
 
 The Windows command creates a portable `.exe`; the Linux command creates an AppImage. Outputs are written to `release/`.
+The app icon uses `build/icon.png`, derived from the supplied `build/rb-logo.png`; it is included in portable builds and used for the application window.
 
 ## Releases and updates
 

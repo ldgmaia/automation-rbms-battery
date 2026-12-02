@@ -33,18 +33,22 @@ export function parseWindowsBatteryCount(output: string): number {
 }
 
 export async function countLinuxBatteries(directory: string): Promise<number> {
-  const entries = await readdir(directory)
-  let count = 0
+  return (await listLinuxBatteries(directory)).length
+}
+
+export async function listLinuxBatteries(directory: string): Promise<string[]> {
+  const entries = (await readdir(directory)).sort()
+  const batteries: string[] = []
   for (const entry of entries) {
     const batteryPath = join(directory, entry)
     const type = (await readFile(join(batteryPath, 'type'), 'utf8')).trim()
     if (type.toLowerCase() !== 'battery') continue
 
     const present = (await readFile(join(batteryPath, 'present'), 'utf8')).trim()
-    if (present === '1') count++
+    if (present === '1') batteries.push(entry)
     else if (present !== '0') {
       throw new Error(`Linux returned an invalid presence value for ${entry}.`)
     }
   }
-  return count
+  return batteries
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import type { BatteryPresence, Printer, ReportResult, UpdateCheckResult, UploadResult } from '../../shared/types'
+import type { BatteryPresence, BatteryReport, Printer, ReportResult, UpdateCheckResult, UploadResult } from '../../shared/types'
 
 type Step = 'login' | 'ready' | 'serial' | 'print'
 
@@ -9,7 +9,10 @@ function App() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [serialNumber, setSerialNumber] = useState('')
-  const [batteryHealth, setBatteryHealth] = useState<number | null>(null)
+  const [batteries, setBatteries] = useState<BatteryReport[]>([])
+  const [batteryIndex, setBatteryIndex] = useState(0)
+  const [results, setResults] = useState<{ ok: boolean; text: string }[]>([])
+  const [printError, setPrintError] = useState<string | null>(null)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [printer, setPrinter] = useState<Printer>('default')
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
@@ -65,7 +68,11 @@ function App() {
 
     window.addEventListener('keydown', handleEnter)
     return () => window.removeEventListener('keydown', handleEnter)
-  }, [step, busy, settingsOpen])
+  }, [step, busy, settingsOpen, presence])
+
+  const currentBattery = batteries[batteryIndex]
+  const batteryHealth = currentBattery?.ok ? currentBattery.health : null
+  const canGenerate = presence?.ok === true && presence.count >= 1 && presence.count <= 2
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -83,21 +90,60 @@ function App() {
   }
 
   async function generateReport() {
-    if (busy) return
+    if (busy || !canGenerate) return
     setBusy(true)
     setNotice(null)
-    setBatteryHealth(null)
+    setBatteries([])
+    setResults([])
+    setPrintError(null)
     setUploadError(null)
     const result: ReportResult = await window.rbms.generateReport()
     setBusy(false)
 
     if (result.ok) {
-      setBatteryHealth(result.health)
-      setSerialNumber('')
-      setStep('serial')
+      setBatteries(result.batteries)
+      advanceBattery(result.batteries, 0, [])
     } else {
       setNotice({ ok: false, text: result.error })
     }
+  }
+
+  function advanceBattery(
+    batch: BatteryReport[],
+    start: number,
+    previousResults: { ok: boolean; text: string }[],
+  ) {
+    const updated = [...previousResults]
+    let next = start
+    while (next < batch.length && !batch[next].ok) {
+      const battery = batch[next]
+      if (!battery.ok) updated.push({ ok: false, text: `Battery ${next + 1} check failed: ${battery.error}` })
+      next++
+    }
+    setResults(updated)
+    setSerialNumber('')
+    setUploadError(null)
+    setPrintError(null)
+    if (next < batch.length) {
+      setNotice(null)
+      setBatteryIndex(next)
+      setStep('serial')
+    } else {
+      setNotice(updated.length ? { ok: updated.every((result) => result.ok), text: updated.map((result) => result.text).join(' ') } : null)
+      setStep('ready')
+    }
+  }
+
+  function finishBattery(printResult: string, printFailed = false) {
+    const issues = [
+      uploadError ? `upload not confirmed: ${uploadError}` : null,
+      printFailed ? `printing failed: ${printResult}` : null,
+    ].filter(Boolean)
+    const result = {
+      ok: issues.length === 0,
+      text: `Battery ${batteryIndex + 1}: ${issues.length ? issues.join('; ') : printResult}.`,
+    }
+    advanceBattery(batteries, batteryIndex + 1, [...results, result])
   }
 
   async function handleUpload(event: FormEvent<HTMLFormElement>) {
@@ -105,15 +151,13 @@ function App() {
     if (busy) return
 
     setBusy(true)
-    const result: UploadResult = await window.rbms.uploadReport(serialNumber)
+    const result: UploadResult = await window.rbms.uploadReport(serialNumber, batteryIndex)
     setBusy(false)
     if (result.ok || result.canPrint) {
       setUploadError(result.ok ? null : result.error)
       setStep('print')
     } else {
-      setBatteryHealth(null)
-      setSerialNumber('')
-      setStep('ready')
+      setStep('serial')
     }
     setNotice(
       result.ok
@@ -130,13 +174,9 @@ function App() {
     const result = await window.rbms.printLabel(printer)
     setBusy(false)
     if (result.ok) {
-      setBatteryHealth(null)
-      setSerialNumber('')
-      setStep('ready')
-      setNotice(uploadError
-        ? { ok: false, text: `Report upload was not confirmed: ${uploadError} ${result.message ?? 'Label sent to the printer.'}` }
-        : { ok: true, text: result.message ?? 'Label sent to the printer.' })
+      finishBattery(result.message ?? 'Label sent to the printer')
     } else {
+      setPrintError(result.error)
       setNotice({
         ok: false,
         text: uploadError ? `Report upload was not confirmed: ${uploadError} Printing failed: ${result.error}` : result.error,
@@ -145,12 +185,7 @@ function App() {
   }
 
   function skipPrinting() {
-    setBatteryHealth(null)
-    setSerialNumber('')
-    setNotice(uploadError
-      ? { ok: false, text: `Report upload was not confirmed: ${uploadError} Label printing skipped.` }
-      : { ok: true, text: 'Battery report saved on RBMS. Label printing skipped.' })
-    setStep('ready')
+    finishBattery(printError ?? 'Report uploaded; label printing skipped', printError !== null)
   }
 
   async function handleTestPrint(event: FormEvent<HTMLFormElement>) {
@@ -342,9 +377,9 @@ function App() {
           {step === 'ready' ? (
             <div className="step-content">
               <div className="step-label">Step 1 of 3</div>
-              <h2>Insert the battery</h2>
+              <h2>Insert one or two batteries</h2>
               <p className="prompt">
-                Insert the battery and press enter to generate the report.
+                Insert the batteries and press enter to generate the report.
               </p>
               <p className="muted">
                 The report will not be uploaded until you enter the battery
@@ -352,7 +387,7 @@ function App() {
               </p>
               <div
                 className={`battery-presence ${
-                  presence === null ? 'checking' : !presence.ok ? 'unknown' : presence.count ? 'detected' : 'absent'
+                  presence === null ? 'checking' : !presence.ok ? 'unknown' : canGenerate ? 'detected' : 'absent'
                 }`}
                 role="status"
               >
@@ -371,10 +406,12 @@ function App() {
                     {presence === null
                       ? 'Waiting for the operating system.'
                       : !presence.ok
-                        ? `${presence.error} You can still try generating a report.`
+                        ? `${presence.error} Detection is required to generate a report.`
                         : presence.count === 0
                           ? 'Insert the battery and wait for detection.'
-                          : 'This includes internal batteries and does not identify the battery being tested.'}
+                          : presence.count > 2
+                            ? 'Remove batteries until at most two are detected.'
+                            : 'Keep the batteries installed until the report is generated.'}
                   </p>
                 </div>
               </div>
@@ -382,7 +419,7 @@ function App() {
                 type="button"
                 className="primary-button"
                 onClick={() => void generateReport()}
-                disabled={busy}
+                disabled={busy || !canGenerate}
               >
                 {busy ? 'Generating report…' : 'Generate report'}
               </button>
@@ -390,7 +427,8 @@ function App() {
           ) : step === 'serial' ? (
             <div className="step-content">
               <div className="step-label">Step 2 of 3</div>
-              <h2>Enter the battery serial number</h2>
+              <h2>Scan battery {batteryIndex + 1} SN</h2>
+              <p className="muted">{currentBattery?.name} — battery {batteryIndex + 1} of {batteries.length}</p>
               <p className="prompt">
                 Remove the battery and scan or enter its serial number to upload
                 the report to RBMS.
@@ -424,12 +462,19 @@ function App() {
                 >
                   {busy ? 'Uploading…' : 'Upload to RBMS'}
                 </button>
+                <button type="button" className="secondary-button" disabled={busy} onClick={() => {
+                  advanceBattery(batteries, batteryIndex + 1, [...results, {
+                    ok: false, text: `Battery ${batteryIndex + 1}: upload skipped.`,
+                  }])
+                }}>
+                  Skip this battery
+                </button>
               </form>
             </div>
           ) : (
             <div className="step-content">
               <div className="step-label">Step 3 of 3</div>
-              <h2>Print the battery label</h2>
+              <h2>Print battery {batteryIndex + 1} label</h2>
               <p className="prompt">
                 {uploadError
                   ? 'The report upload could not be confirmed. You can still select a printer to print the battery label.'
@@ -460,6 +505,12 @@ function App() {
             </div>
           )}
         </section>
+      )}
+
+      {!settingsOpen && (step === 'serial' || step === 'print') && results.length > 0 && (
+        <div className={`notice ${results.every((result) => result.ok) ? 'success' : 'error'}`} role="status">
+          <span>{results.map((result) => result.text).join(' ')}</span>
+        </div>
       )}
 
       {visibleNotice && (

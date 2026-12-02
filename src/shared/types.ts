@@ -3,8 +3,12 @@ export type OperationResult =
   | { ok: false; error: string }
 
 export type ReportResult =
-  | { ok: true; health: number }
+  | { ok: true; batteries: BatteryReport[] }
   | { ok: false; error: string }
+
+export type BatteryReport =
+  | { ok: true; name: string; health: number }
+  | { ok: false; name: string; error: string }
 
 export type UploadResult =
   | { ok: true; message?: string }
@@ -23,7 +27,7 @@ export type UpdateCheckResult =
 export interface RbmsBridge {
   login(email: string, password: string): Promise<OperationResult>
   generateReport(): Promise<ReportResult>
-  uploadReport(serialNumber: string): Promise<UploadResult>
+  uploadReport(serialNumber: string, batteryIndex: number): Promise<UploadResult>
   printLabel(printer: Printer): Promise<OperationResult>
   printTestLabel(printer: Printer): Promise<OperationResult>
   batteryPresence(): Promise<BatteryPresence>

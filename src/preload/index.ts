@@ -5,8 +5,8 @@ const rbms: RbmsBridge = {
   login: (email, password) =>
     ipcRenderer.invoke('rbms:login', email, password),
   generateReport: () => ipcRenderer.invoke('rbms:generate-report'),
-  uploadReport: (serialNumber) =>
-    ipcRenderer.invoke('rbms:upload-report', serialNumber),
+  uploadReport: (serialNumber, batteryIndex) =>
+    ipcRenderer.invoke('rbms:upload-report', serialNumber, batteryIndex),
   printLabel: (printer) => ipcRenderer.invoke('rbms:print-label', printer),
   printTestLabel: (printer) => ipcRenderer.invoke('rbms:print-test-label', printer),
   batteryPresence: () => ipcRenderer.invoke('rbms:battery-presence'),
