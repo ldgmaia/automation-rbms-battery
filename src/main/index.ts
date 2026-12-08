@@ -165,9 +165,10 @@ ipcMain.handle('rbms:generate-report', async (): Promise<ReportResult> => {
     const names = batteryNamesInReport(html)
     const batteries: BatteryReport[] = names.map((name, index) => {
       try {
-        const health = calculateBatteryHealth(parseBatteryReport(html, index))
+        const capacities = parseBatteryReport(html, index)
+        const health = calculateBatteryHealth(capacities)
         if (!health) throw new Error('Battery health is zero.')
-        return { ok: true, name, health }
+        return { ok: true, name, health, exceedsDesignCapacity: capacities.fullChargeCapacityMwh > capacities.designCapacityMwh }
       } catch (error) {
         return { ok: false, name, error: errorMessage(error) }
       }
@@ -208,7 +209,7 @@ ipcMain.handle(
       const serialNumber = extractSerialNumber(serialInput)
       const html = await readFile(currentReportPath, 'utf8')
       const file = reportForBattery(html, batteryIndex)
-      labelBattery = { serialNumber, health: battery.health }
+      labelBattery = { serialNumber, health: Math.min(battery.health, 100) }
       const form = new FormData()
       form.append('file', new Blob([file], { type: 'text/html' }), basename(currentReportPath))
       form.append('serial_number', serialNumber)

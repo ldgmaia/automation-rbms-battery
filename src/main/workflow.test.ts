@@ -94,21 +94,36 @@ describe('report upload and label workflow', () => {
     })
   })
 
-  it('allows printing the actual health after RBMS rejects the report', async () => {
-    vi.stubGlobal('fetch', vi.fn()
+  it('warns about over-capacity health, uploads the original report, and prints 100%', async () => {
+    const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ token: 'token' })))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Health exceeds 100%' }), { status: 422 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ item: { part_number: 'PART' }, description: 'Battery' }))))
+      .mockResolvedValueOnce(new Response('[]'))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ item: { part_number: 'PART' }, description: 'Battery' })))
+    vi.stubGlobal('fetch', fetchMock)
 
     await invoke('login', 'user', 'password')
-    expect(await invoke('generate-report')).toEqual({ ok: true, batteries: [{ ok: true, name: 'BATTERY 1 (BAT0)', health: 105 }] })
+    expect(await invoke('generate-report')).toEqual({ ok: true, batteries: [{ ok: true, name: 'BATTERY 1 (BAT0)', health: 105, exceedsDesignCapacity: true }] })
     expect(await invoke('upload-report', 'P/N:PART-S/N:SERIAL', 0)).toEqual({
-      ok: false, error: 'Health exceeds 100%', canPrint: true,
+      ok: true, message: 'Battery report saved on RBMS.',
     })
+    const uploaded = (fetchMock.mock.calls[1][1].body as FormData).get('file')
+    if (!(uploaded instanceof Blob)) throw new Error('Missing report')
+    expect(parseBatteryReport(await uploaded.text()).fullChargeCapacityMwh).toBe(105)
     expect(await invoke('print-label', 'default')).toEqual({ ok: true, message: 'Label sent to the printer.' })
     expect(mocks.sendBatteryLabel).toHaveBeenCalledWith('default', {
-      partNumber: 'PART', serialNumber: 'SERIAL', health: 105, description: 'Battery',
+      partNumber: 'PART', serialNumber: 'SERIAL', health: 100, description: 'Battery',
     })
+  })
+
+  it('flags a reading above 100% even when it rounds to 100%', async () => {
+    mocks.report = createLinuxCompatibleReport([{ name: 'BAT0', capacities: {
+      designCapacityMwh: 1000, fullChargeCapacityMwh: 1001,
+    } }])
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ token: 'token' }))))
+    await invoke('login', 'user', 'password')
+    expect(await invoke('generate-report')).toEqual({ ok: true, batteries: [
+      { ok: true, name: 'BATTERY 1 (BAT0)', health: 100, exceedsDesignCapacity: true },
+    ] })
   })
 
   it('offers printing after a network error, but not for an invalid serial number', async () => {
@@ -164,8 +179,8 @@ describe('report upload and label workflow', () => {
       vi.stubGlobal('fetch', fetchMock)
       await invoke('login', 'user', 'password')
       expect(await invoke('generate-report')).toEqual({ ok: true, batteries: [
-        { ok: true, name: 'BATTERY 1 (BAT0)', health: 70 },
-        { ok: true, name: 'BATTERY 2 (BAT1)', health: 90 },
+        { ok: true, name: 'BATTERY 1 (BAT0)', health: 70, exceedsDesignCapacity: false },
+        { ok: true, name: 'BATTERY 2 (BAT1)', health: 90, exceedsDesignCapacity: false },
       ] })
       expect(await invoke('upload-report', 'FIRST', 0)).toMatchObject({ ok: false })
       expect(await invoke('upload-report', 'SECOND', 1)).toMatchObject({ ok: true })

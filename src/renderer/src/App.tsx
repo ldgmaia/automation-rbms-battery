@@ -437,9 +437,9 @@ function App() {
                 <span>Current battery health</span>
                 <strong>{batteryHealth}%</strong>
               </div>
-              {batteryHealth !== null && batteryHealth > 100 && (
+              {currentBattery?.ok && currentBattery.exceedsDesignCapacity && (
                 <p className="warning">
-                  Health exceeds 100%. RBMS may reject this report.
+                  Battery health exceeds 100%. RBMS will save it as 100%. Inform the Tech Lead.
                 </p>
               )}
               <form onSubmit={handleUpload} className="form-stack">

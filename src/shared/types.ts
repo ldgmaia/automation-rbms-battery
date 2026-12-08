@@ -7,7 +7,7 @@ export type ReportResult =
   | { ok: false; error: string }
 
 export type BatteryReport =
-  | { ok: true; name: string; health: number }
+  | { ok: true; name: string; health: number; exceedsDesignCapacity: boolean }
   | { ok: false; name: string; error: string }
 
 export type UploadResult =

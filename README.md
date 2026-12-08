@@ -8,7 +8,7 @@ Electron desktop app for generating battery reports and uploading them to RBMS.
 2. Insert one or two batteries and wait for detection, then press Enter (or choose **Generate report**). Detection must succeed and match the report.
 3. Check battery 1's health. The report is kept locally and is not uploaded yet.
 4. Remove battery 1, scan or enter its serial number, and choose **Upload to RBMS**.
-5. After the upload attempt, choose the default or backup printer and print the battery label, or skip printing. If RBMS rejects the report (for example, when health exceeds 100%), the app shows the upload error but still offers to print. Printing still requires retrieving the battery details from RBMS. If printing fails, you can retry or choose the other printer without uploading again.
+5. After the upload attempt, choose the default or backup printer and print the battery label, or skip printing. If RBMS rejects the report, the app shows the upload error but still offers to print. Printing still requires retrieving the battery details from RBMS. If printing fails, you can retry or choose the other printer without uploading again.
 6. If a second battery was detected, repeat the scan, upload, and print steps for battery 2. Results and failures are shown for each battery. A battery with invalid capacity data is skipped without preventing the other from being processed.
 7. The app returns to the report-generation step.
 
@@ -23,7 +23,7 @@ Use **Settings > Printer test** to send a sample label to either printer without
 - **Windows:** generates the report with `powercfg /batteryreport`.
 - **Ubuntu/Linux:** reads capacity data from `/sys/class/power_supply` and creates a small HTML report with the capacity fields expected by the RBMS upload endpoint. Batteries are numbered in sorted device-name order, and the device name is shown beside each battery. If usable data for a battery is unavailable, the app shows an error and does not upload that battery.
 
-Battery health is rounded from full-charge capacity divided by design capacity, matching the calculation performed by RBMS.
+Battery health is rounded from full-charge capacity divided by design capacity. When full-charge capacity exceeds design capacity, the app warns the user; RBMS saves 100% and the label prints 100%. The original report remains unchanged. This behavior requires the corresponding RBMS backend update.
 
 The first step refreshes the operating system's detected battery count approximately every three seconds. On Windows this uses `Win32_Battery`; on Linux it reads the `type` and `present` values under `/sys/class/power_supply`. This workflow assumes the detected batteries are removable. It blocks generation if detection fails, reports zero or more than two batteries, or does not match the generated report. After generation, the batteries may be removed for serial scanning.
 
